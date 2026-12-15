@@ -1,0 +1,164 @@
+proname,pg_get_functiondef
+claim_device_commands,"CREATE OR REPLACE FUNCTION public.claim_device_commands(p_device_id uuid)
+ RETURNS TABLE(id uuid, command_type text, payload jsonb, created_at timestamp with time zone, expires_at timestamp with time zone)
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+BEGIN
+    -- 1. Tandai perintah yang sudah kedaluwarsa
+    UPDATE public.device_commands AS dc
+    SET status = 'EXPIRED'
+    WHERE dc.device_ref = p_device_id
+      AND dc.status IN ('PENDING', 'DELIVERED')
+      AND dc.expires_at IS NOT NULL
+      AND dc.expires_at <= NOW();
+
+    -- 2. Tandai FAILED jika sudah mencapai 5 percobaan
+    -- dan lease pengiriman sebelumnya sudah habis
+    UPDATE public.device_commands AS dc
+    SET status = 'FAILED'
+    WHERE dc.device_ref = p_device_id
+      AND dc.status = 'DELIVERED'
+      AND dc.claimed_at <= NOW() - INTERVAL '60 seconds'
+      AND dc.delivery_attempts >= 5;
+
+    -- 3. Kembalikan ke PENDING jika lease habis
+    -- agar bisa dicoba dikirim kembali
+    UPDATE public.device_commands AS dc
+    SET
+        status = 'PENDING',
+        claimed_at = NULL
+    WHERE dc.device_ref = p_device_id
+      AND dc.status = 'DELIVERED'
+      AND dc.claimed_at <= NOW() - INTERVAL '60 seconds'
+      AND dc.delivery_attempts < 5;
+
+    -- 4. Ambil perintah PENDING dan tandai DELIVERED
+    RETURN QUERY
+    UPDATE public.device_commands AS dc
+    SET
+        status = 'DELIVERED',
+        claimed_at = NOW(),
+        delivery_attempts = dc.delivery_attempts + 1
+    WHERE dc.id IN (
+        SELECT c.id
+        FROM public.device_commands AS c
+        WHERE c.device_ref = p_device_id
+          AND c.status = 'PENDING'
+          AND (
+              c.expires_at IS NULL
+              OR c.expires_at > NOW()
+          )
+        ORDER BY c.created_at ASC
+        FOR UPDATE SKIP LOCKED
+    )
+    RETURNING
+        dc.id,
+        dc.command_type,
+        dc.payload,
+        dc.created_at,
+        dc.expires_at;
+END;
+$function$
+"
+create_device_command,"CREATE OR REPLACE FUNCTION public.create_device_command(p_vehicle_id uuid, p_command_type text, p_expires_in_seconds integer DEFAULT 60)
+ RETURNS uuid
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+DECLARE
+    v_device_id UUID;
+    v_command_id UUID;
+    v_user_id UUID;
+BEGIN
+    v_user_id := auth.uid();
+
+    IF v_user_id IS NULL THEN
+        RAISE EXCEPTION 'Authentication required';
+    END IF;
+
+    IF p_command_type NOT IN (
+        'ARM',
+        'DISARM',
+        'ENABLE_MANUAL_TRACKING',
+        'DISABLE_MANUAL_TRACKING'
+    ) THEN
+        RAISE EXCEPTION 'Invalid command type';
+    END IF;
+
+    IF p_expires_in_seconds IS NULL
+       OR p_expires_in_seconds < 1
+       OR p_expires_in_seconds > 3600 THEN
+        RAISE EXCEPTION 'Invalid expiration time';
+    END IF;
+
+    SELECT d.id
+    INTO v_device_id
+    FROM public.devices d
+    JOIN public.vehicles v ON v.id = d.vehicle_id
+    WHERE v.id = p_vehicle_id
+      AND v.user_id = v_user_id
+      AND d.paired_at IS NOT NULL
+      AND d.device_token_hash IS NOT NULL;
+
+    IF v_device_id IS NULL THEN
+        RAISE EXCEPTION 'Vehicle not found or device not paired';
+    END IF;
+
+    INSERT INTO public.device_commands (
+        device_ref,
+        created_by,
+        command_type,
+        payload,
+        status,
+        expires_at
+    )
+    VALUES (
+        v_device_id,
+        v_user_id,
+        p_command_type,
+        '{}'::JSONB,
+        'PENDING',
+        NOW() + make_interval(secs => p_expires_in_seconds)
+    )
+    RETURNING id INTO v_command_id;
+
+    RETURN v_command_id;
+END;
+$function$
+"
+handle_new_user,"CREATE OR REPLACE FUNCTION public.handle_new_user()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+BEGIN
+    INSERT INTO public.profiles (id, full_name)
+    VALUES (
+        NEW.id,
+        NEW.raw_user_meta_data ->> 'full_name'
+    );
+
+    RETURN NEW;
+END;
+$function$
+"
+owns_device,"CREATE OR REPLACE FUNCTION public.owns_device(p_device_id uuid)
+ RETURNS boolean
+ LANGUAGE sql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+    SELECT EXISTS (
+        SELECT 1
+        FROM public.devices d
+        JOIN public.vehicles v
+            ON v.id = d.vehicle_id
+        WHERE d.id = p_device_id
+          AND v.user_id = (SELECT auth.uid())
+    );
+$function$
+"
