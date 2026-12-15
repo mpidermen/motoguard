@@ -1,0 +1,75 @@
+table_name,column_name,data_type,is_nullable,column_default
+app_admins,user_id,uuid,NO,null
+app_admins,created_at,timestamp with time zone,YES,now()
+device_commands,id,uuid,NO,gen_random_uuid()
+device_commands,device_ref,uuid,NO,null
+device_commands,created_by,uuid,YES,null
+device_commands,command_type,text,NO,null
+device_commands,payload,jsonb,NO,'{}'::jsonb
+device_commands,status,text,NO,'PENDING'::text
+device_commands,created_at,timestamp with time zone,NO,now()
+device_commands,acknowledged_at,timestamp with time zone,YES,null
+device_commands,executed_at,timestamp with time zone,YES,null
+device_commands,expires_at,timestamp with time zone,YES,null
+device_commands,claimed_at,timestamp with time zone,YES,null
+device_commands,delivery_attempts,integer,NO,0
+devices,id,uuid,NO,gen_random_uuid()
+devices,vehicle_id,uuid,YES,null
+devices,device_id,text,NO,null
+devices,pairing_secret_hash,text,NO,null
+devices,last_seen_at,timestamp with time zone,YES,null
+devices,firmware_version,text,YES,null
+devices,created_at,timestamp with time zone,YES,now()
+devices,paired_at,timestamp with time zone,YES,null
+devices,device_token_hash,text,YES,null
+devices,provisioning_status,text,YES,'UNPROVISIONED'::text
+devices,bootstrap_secret_hash,text,YES,null
+devices,token_claimed_at,timestamp with time zone,YES,null
+devices,manual_tracking_enabled,boolean,NO,false
+devices,manual_tracking_updated_at,timestamp with time zone,YES,null
+devices,gps_has_fix,boolean,YES,null
+devices,gps_updated_at,timestamp with time zone,YES,null
+location_logs,id,bigint,NO,null
+location_logs,vehicle_id,uuid,NO,null
+location_logs,latitude,double precision,NO,null
+location_logs,longitude,double precision,NO,null
+location_logs,accuracy,real,YES,null
+location_logs,speed,real,YES,null
+location_logs,altitude,real,YES,null
+location_logs,source,text,YES,'gps'::text
+location_logs,recorded_at,timestamp with time zone,NO,now()
+location_logs,created_at,timestamp with time zone,YES,now()
+notifications,id,uuid,NO,gen_random_uuid()
+notifications,user_id,uuid,NO,null
+notifications,vehicle_id,uuid,NO,null
+notifications,event_id,bigint,NO,null
+notifications,event_type,text,NO,null
+notifications,title,text,NO,null
+notifications,body,text,NO,null
+notifications,is_read,boolean,NO,false
+notifications,created_at,timestamp with time zone,NO,now()
+profiles,id,uuid,NO,null
+profiles,full_name,text,YES,null
+profiles,created_at,timestamp with time zone,YES,now()
+push_tokens,id,uuid,NO,gen_random_uuid()
+push_tokens,user_id,uuid,NO,null
+push_tokens,expo_push_token,text,NO,null
+push_tokens,platform,text,YES,null
+push_tokens,device_name,text,YES,null
+push_tokens,created_at,timestamp with time zone,NO,now()
+push_tokens,updated_at,timestamp with time zone,NO,now()
+security_events,id,bigint,NO,null
+security_events,vehicle_id,uuid,NO,null
+security_events,event_type,text,NO,null
+security_events,security_state,text,NO,null
+security_events,description,text,YES,null
+security_events,latitude,double precision,YES,null
+security_events,longitude,double precision,YES,null
+security_events,created_at,timestamp with time zone,NO,now()
+vehicles,id,uuid,NO,gen_random_uuid()
+vehicles,user_id,uuid,NO,null
+vehicles,name,text,NO,null
+vehicles,brand,text,YES,null
+vehicles,model,text,YES,null
+vehicles,plate_number,text,YES,null
+vehicles,created_at,timestamp with time zone,YES,now()
