@@ -1,3 +1,4 @@
+
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
@@ -164,67 +165,48 @@ Deno.serve(async (req) => {
 
     const now = new Date().toISOString();
 
-    // 6. Perbarui waktu komunikasi perangkat
-    const { error: heartbeatError } = await supabase
-      .from("devices")
-      .update({
-        last_seen_at: now,
-      })
-      .eq("id", device.id);
+    // 6. Heartbeat sekaligus validasi ulang token di database
+    const heartbeatParams = {
+      p_device_id: device.id,
+      p_expected_token_hash: receivedHash,
 
-    if (heartbeatError) {
-      console.error("Heartbeat update error:", heartbeatError.message);
-      return respond({ error: "Failed to update device status" }, 500);
-    }
-
-    // 7. HEARTBEAT (juga menerima sinkronisasi opsional status GPS & tracking manual)
-    if (action === "heartbeat") {
-      const deviceUpdates: Record<string, unknown> = {};
-
-      if (typeof body.gps_fix === "boolean") {
-        deviceUpdates.gps_has_fix = body.gps_fix;
-        if (body.gps_fix) {
-          deviceUpdates.gps_updated_at = now;
-        }
-      }
-
-      if (
+      p_firmware_version:
+        action === "heartbeat" &&
         typeof body.firmware_version === "string" &&
         body.firmware_version.length > 0 &&
         body.firmware_version.length <= 50
-      ) {
-        deviceUpdates.firmware_version = body.firmware_version;
-      }
+          ? body.firmware_version
+          : null,
 
-      if (typeof body.manual_tracking === "boolean") {
-        // Jangan timpa bila masih ada perintah manual tracking yang belum selesai diproses.
-        const { data: pendingTrackingCmd } = await supabase
-          .from("device_commands")
-          .select("id")
-          .eq("device_ref", device.id)
-          .in("command_type", ["ENABLE_MANUAL_TRACKING", "DISABLE_MANUAL_TRACKING"])
-          .in("status", ["PENDING", "DELIVERED"])
-          .or(`expires_at.is.null,expires_at.gt.${now}`)
-          .limit(1)
-          .maybeSingle();
+      p_gps_fix:
+        action === "heartbeat" &&
+        typeof body.gps_fix === "boolean"
+          ? body.gps_fix
+          : null,
 
-        if (!pendingTrackingCmd && device.manual_tracking_enabled !== body.manual_tracking) {
-          deviceUpdates.manual_tracking_enabled = body.manual_tracking;
-          deviceUpdates.manual_tracking_updated_at = now;
-        }
-      }
+      p_manual_tracking:
+        action === "heartbeat" &&
+        typeof body.manual_tracking === "boolean"
+          ? body.manual_tracking
+          : null,
+    };
 
-      if (Object.keys(deviceUpdates).length > 0) {
-        const { error: syncError } = await supabase
-          .from("devices")
-          .update(deviceUpdates)
-          .eq("id", device.id);
+    const { error: heartbeatError } = await supabase.rpc(
+      "record_device_heartbeat",
+      heartbeatParams,
+    );
 
-        if (syncError) {
-          console.error("Heartbeat sync error:", syncError.message);
-        }
-      }
+    if (heartbeatError) {
+      console.error("Heartbeat RPC error:", heartbeatError.message);
 
+      return respond(
+        { error: "Device is no longer paired or credentials changed" },
+        409,
+      );
+    }
+
+    // 7. HEARTBEAT
+    if (action === "heartbeat") {
       return respond({
         success: true,
         message: "Device is online",
@@ -260,34 +242,31 @@ Deno.serve(async (req) => {
         recordedAt = new Date(body.recorded_at).toISOString();
       }
 
-      // Kompatibel dengan firmware lama (tanpa field source) maupun firmware baru ('gps' | 'manual').
       const source = body.source === "manual" ? "manual" : "gps";
 
-      const { error } = await supabase
-        .from("location_logs")
-        .insert({
-          vehicle_id: device.vehicle_id,
-          latitude,
-          longitude,
-          accuracy: body.accuracy ?? null,
-          speed: body.speed ?? null,
-          altitude: body.altitude ?? null,
-          source,
-          recorded_at: recordedAt,
-        });
+      const { error } = await supabase.rpc(
+        "record_device_location",
+        {
+          p_device_id: device.id,
+          p_expected_token_hash: receivedHash,
+          p_latitude: latitude,
+          p_longitude: longitude,
+          p_accuracy: body.accuracy ?? null,
+          p_speed: body.speed ?? null,
+          p_altitude: body.altitude ?? null,
+          p_source: source,
+          p_recorded_at: recordedAt,
+        },
+      );
 
       if (error) {
-        console.error("Location insert error:", error.message);
-        return respond({ error: "Failed to save location" }, 500);
-      }
+        console.error("Location RPC error:", error.message);
 
-      await supabase
-        .from("devices")
-        .update({
-          gps_has_fix: true,
-          gps_updated_at: recordedAt,
-        })
-        .eq("id", device.id);
+        return respond(
+          { error: "Location rejected or device credentials changed" },
+          409,
+        );
+      }
 
       return respond({
         success: true,
@@ -325,11 +304,11 @@ Deno.serve(async (req) => {
         return respond({ error: "Invalid event description" }, 400);
       }
 
-      const hasLatitude = body.latitude !== undefined &&
-        body.latitude !== null;
+      const hasLatitude =
+        body.latitude !== undefined && body.latitude !== null;
 
-      const hasLongitude = body.longitude !== undefined &&
-        body.longitude !== null;
+      const hasLongitude =
+        body.longitude !== undefined && body.longitude !== null;
 
       if (hasLatitude !== hasLongitude) {
         return respond({ error: "Incomplete event coordinates" }, 400);
@@ -342,20 +321,26 @@ Deno.serve(async (req) => {
         return respond({ error: "Invalid event coordinates" }, 400);
       }
 
-      const { error } = await supabase
-        .from("security_events")
-        .insert({
-          vehicle_id: device.vehicle_id,
-          event_type: body.event_type,
-          security_state: body.security_state,
-          description: body.description ?? null,
-          latitude: body.latitude ?? null,
-          longitude: body.longitude ?? null,
-        });
+      const { error } = await supabase.rpc(
+        "record_device_security_event",
+        {
+          p_device_id: device.id,
+          p_expected_token_hash: receivedHash,
+          p_event_type: body.event_type,
+          p_security_state: body.security_state,
+          p_description: body.description ?? null,
+          p_latitude: body.latitude ?? null,
+          p_longitude: body.longitude ?? null,
+        },
+      );
 
       if (error) {
-        console.error("Security event error:", error.message);
-        return respond({ error: "Failed to save event" }, 500);
+        console.error("Security event RPC error:", error.message);
+
+        return respond(
+          { error: "Security event rejected or credentials changed" },
+          409,
+        );
       }
 
       return respond({
@@ -370,12 +355,17 @@ Deno.serve(async (req) => {
         "claim_device_commands",
         {
           p_device_id: device.id,
+          p_expected_token_hash: receivedHash,
         },
       );
 
       if (error) {
         console.error("Get commands error:", error.message);
-        return respond({ error: "Failed to get commands" }, 500);
+
+        return respond(
+          { error: "Command request rejected or credentials changed" },
+          409,
+        );
       }
 
       return respond({
@@ -391,77 +381,46 @@ Deno.serve(async (req) => {
 
       if (
         typeof commandId !== "string" ||
+        commandId.length < 1 ||
+        commandId.length > 100 ||
         typeof success !== "boolean"
       ) {
         return respond({ error: "Invalid command result" }, 400);
       }
 
-      // Tandai EXPIRED jika perintah sudah melewati masa berlaku
-      const { error: expireError } = await supabase
-        .from("device_commands")
-        .update({
-          status: "EXPIRED",
-        })
-        .eq("id", commandId)
-        .eq("device_ref", device.id)
-        .eq("status", "DELIVERED")
-        .not("expires_at", "is", null)
-        .lte("expires_at", now);
-
-      if (expireError) {
-        console.error("Command expiration error:", expireError.message);
-        return respond({ error: "Failed to check command expiration" }, 500);
-      }
-
-      // Simpan hasil perintah yang belum kedaluwarsa
-      const { data, error } = await supabase
-        .from("device_commands")
-        .update({
-          status: success ? "COMPLETED" : "FAILED",
-          acknowledged_at: now,
-          executed_at: success ? now : null,
-        })
-        .eq("id", commandId)
-        .eq("device_ref", device.id)
-        .eq("status", "DELIVERED")
-        .or(`expires_at.is.null,expires_at.gt.${now}`)
-        .select("id, command_type")
-        .maybeSingle();
+      const { data, error } = await supabase.rpc(
+        "ack_device_command",
+        {
+          p_device_id: device.id,
+          p_command_id: commandId,
+          p_success: success,
+          p_expected_token_hash: receivedHash,
+        },
+      );
 
       if (error) {
-        console.error("ACK error:", error.message);
-        return respond({ error: "Failed to save command result" }, 500);
-      }
+        console.error("ACK RPC error:", error.message);
 
-      if (!data) {
         return respond(
-          { error: "Command not found, expired, or already processed" },
-          404,
+          { error: "Command acknowledgement rejected" },
+          409,
         );
       }
 
-      // Perbarui status pelacakan manual di devices secara independen dari keamanan.
-      if (
-        success &&
-        (data.command_type === "ENABLE_MANUAL_TRACKING" ||
-          data.command_type === "DISABLE_MANUAL_TRACKING")
-      ) {
-        const { error: trackUpdateError } = await supabase
-          .from("devices")
-          .update({
-            manual_tracking_enabled: data.command_type === "ENABLE_MANUAL_TRACKING",
-            manual_tracking_updated_at: now,
-          })
-          .eq("id", device.id);
-
-        if (trackUpdateError) {
-          console.error("Manual tracking update error:", trackUpdateError.message);
-        }
+      if (data?.expired) {
+        return respond(
+          {
+            success: false,
+            message: "Command has expired",
+          },
+          409,
+        );
       }
 
       return respond({
         success: true,
         message: "Command result saved",
+        command: data,
       });
     }
 

@@ -23,6 +23,8 @@ function RootNavigator() {
 
       setSession(data.session);
       setLoading(false);
+      // DEBUG: Ambil access token untuk pengujian Postman
+      console.log("ACCESS TOKEN:", data.session?.access_token);
     });
 
     const {
@@ -81,6 +83,8 @@ function RootNavigator() {
         <Stack.Screen name="notifications" />
         <Stack.Screen name="event-detail" />
         <Stack.Screen name="security-history" />
+        <Stack.Screen name="trash" />
+        <Stack.Screen name="manage-vehicles" />
       </Stack>
     </>
   );

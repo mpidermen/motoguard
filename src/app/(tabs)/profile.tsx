@@ -106,6 +106,7 @@ export default function ProfileScreen() {
     const { data: vehiclesData, count } = await supabase
       .from("vehicles")
       .select("id, name, plate_number", { count: "exact" })
+      .is("deleted_at", null)
       .order("created_at", { ascending: false });
 
     const list = (vehiclesData ?? []) as VehicleLite[];
@@ -577,8 +578,89 @@ export default function ProfileScreen() {
                 size={18}
                 color={theme.textMuted}
               />
+            </Pressable>  
+
+            <View
+              style={[styles.divider, { backgroundColor: theme.borderSubtle }]}
+            />
+
+            <Pressable
+              style={({ pressed }) => [
+                styles.menuRow,
+                pressed && { opacity: 0.8 },
+              ]}
+              onPress={() => router.push("/manage-vehicles" as Href)}
+            >
+              <View
+                style={[
+                  styles.menuIcon,
+                  { backgroundColor: theme.dangerSoft },
+                ]}
+              >
+                <Ionicons
+                  name="settings-outline"
+                  size={20}
+                  color={theme.danger}
+                />
+              </View>
+
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.menuText, { color: theme.text }]}>
+                  Kelola kendaraan
+                </Text>
+                <Text style={[styles.menuSub, { color: theme.textMuted }]}>
+                  Arsipkan kendaraan yang tidak digunakan
+                </Text>
+              </View>
+
+              <Ionicons
+                name="chevron-forward"
+                size={18}
+                color={theme.textMuted}
+              />
+            </Pressable>
+
+            <View
+              style={[styles.divider, { backgroundColor: theme.borderSubtle }]}
+            />
+
+            <Pressable
+              style={({ pressed }) => [
+                styles.menuRow,
+                pressed && { opacity: 0.8 },
+              ]}
+              onPress={() => router.push("/trash" as Href)}
+            >
+              <View
+                style={[
+                  styles.menuIcon,
+                  { backgroundColor: theme.dangerSoft },
+                ]}
+              >
+                <Ionicons
+                  name="trash-outline"
+                  size={20}
+                  color={theme.danger}
+                />
+              </View>
+
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.menuText, { color: theme.text }]}>
+                  Sampah Kendaraan
+                </Text>
+                <Text style={[styles.menuSub, { color: theme.textMuted }]}>
+                  Pulihkan kendaraan yang sudah dihapus
+                </Text>
+              </View>
+
+              <Ionicons
+                name="chevron-forward"
+                size={18}
+                color={theme.textMuted}
+              />
             </Pressable>
           </View>
+          
 
           {/* INFORMASI AKUN */}
           <Text style={[styles.sectionLabel, { color: theme.textMuted }]}>

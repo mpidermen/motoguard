@@ -1,0 +1,28 @@
+# Dependencies - akan diinstall ulang oleh EAS
+node_modules/
+
+# Git
+.git/
+
+# Expo cache
+.expo/
+
+# Build outputs
+dist/
+web-build/
+build/
+coverage/
+
+# Android build cache
+android/.gradle/
+android/app/build/
+
+# iOS build cache
+ios/Pods/
+ios/build/
+
+# Temporary files
+*.log
+*.tmp
+.DS_Store
+Thumbs.db

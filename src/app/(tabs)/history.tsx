@@ -230,6 +230,7 @@ export default function HistoryScreen() {
         const { data, error } = await supabase
           .from("vehicles")
           .select("id, name")
+          .is("deleted_at", null)
           .order("created_at", { ascending: false });
 
         if (!active) return;

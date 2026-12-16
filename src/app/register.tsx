@@ -9,6 +9,7 @@ import {
   Platform,
   ScrollView,
   Alert,
+  Image,
   ActivityIndicator,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -75,7 +76,7 @@ export default function RegisterScreen() {
 
   return (
     <SafeAreaView
-      style={[styles.container, { backgroundColor: theme.background }]}
+      style={[styles.container, { backgroundColor: "#0C1A33" }]}
     >
       <KeyboardAvoidingView
         style={{ flex: 1 }}
@@ -86,9 +87,16 @@ export default function RegisterScreen() {
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
-          <View style={[styles.logo, { backgroundColor: theme.primary }]}>
-            <Ionicons name="shield-checkmark" size={34} color="#FFFFFF" />
-          </View>
+          <Image
+            source={require("../../assets/images/adaptive-icon.png")}
+            style={{
+              width: 110,
+              height: 110,
+              alignSelf: "center",
+              marginBottom: -15,
+            }}
+            resizeMode="contain"
+          />
 
           <Text style={[styles.brand, { color: theme.text }]}>
             Bergabung dengan MotoGuard

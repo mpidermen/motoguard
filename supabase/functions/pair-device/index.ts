@@ -10,8 +10,7 @@ const adminClient = createClient(supabaseUrl, serviceRoleKey);
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers":
-    "authorization, apikey, content-type",
+  "Access-Control-Allow-Headers": "authorization, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
@@ -30,7 +29,7 @@ async function hashValue(value: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", bytes);
 
   return Array.from(new Uint8Array(digest))
-    .map((b) => b.toString(16).padStart(2, "0"))
+    .map((byte) => byte.toString(16).padStart(2, "0"))
     .join("");
 }
 
@@ -44,7 +43,7 @@ Deno.serve(async (req) => {
   }
 
   try {
-    // 1. Verifikasi sesi pengguna
+    // 1. Autentikasi pengguna.
     const authorization = req.headers.get("Authorization");
 
     if (!authorization?.startsWith("Bearer ")) {
@@ -52,6 +51,10 @@ Deno.serve(async (req) => {
     }
 
     const accessToken = authorization.slice(7).trim();
+
+    if (!accessToken) {
+      return respond({ error: "Invalid access token" }, 401);
+    }
 
     const { data: authData, error: authError } =
       await authClient.auth.getUser(accessToken);
@@ -62,8 +65,14 @@ Deno.serve(async (req) => {
 
     const userId = authData.user.id;
 
-    // 2. Validasi input
-    const body = await req.json();
+    // 2. Validasi body.
+    let body: Record<string, unknown>;
+
+    try {
+      body = await req.json();
+    } catch {
+      return respond({ error: "Invalid JSON body" }, 400);
+    }
 
     const deviceId = body.device_id;
     const pairingCode = body.pairing_code;
@@ -71,86 +80,67 @@ Deno.serve(async (req) => {
 
     if (
       typeof deviceId !== "string" ||
+      deviceId.length < 1 ||
+      deviceId.length > 100 ||
       typeof pairingCode !== "string" ||
-      typeof vehicleId !== "string" ||
       pairingCode.length < 20 ||
-      pairingCode.length > 128
+      pairingCode.length > 128 ||
+      typeof vehicleId !== "string" ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(vehicleId)
     ) {
       return respond({ error: "Invalid pairing information" }, 400);
     }
 
-    // 3. Pastikan kendaraan milik pengguna
-    const { data: vehicle, error: vehicleError } =
-      await adminClient
-        .from("vehicles")
-        .select("id")
-        .eq("id", vehicleId)
-        .eq("user_id", userId)
-        .maybeSingle();
+    // 3. Hash pairing code.
+    const pairingHash = await hashValue(pairingCode);
 
-    if (vehicleError || !vehicle) {
-      return respond({ error: "Vehicle ownership not verified" }, 403);
+    // 4. Pairing dilakukan atomik oleh PostgreSQL.
+    const { data, error } = await adminClient.rpc(
+      "pair_device_atomic",
+      {
+        p_device_id: deviceId,
+        p_vehicle_id: vehicleId,
+        p_user_id: userId,
+        p_pairing_secret_hash: pairingHash,
+      },
+    );
+
+    if (error) {
+      console.error("Atomic pairing error:", error.message);
+
+      const message = error.message || "";
+
+      if (
+        message.includes("not found") ||
+        message.includes("not owned") ||
+        message.includes("archived")
+      ) {
+        return respond({ error: message }, 404);
+      }
+
+      if (
+        message.includes("expired") ||
+        message.includes("not available") ||
+        message.includes("already")
+      ) {
+        return respond({ error: message }, 409);
+      }
+
+      if (message.includes("Invalid pairing code")) {
+        return respond({ error: "Incorrect pairing code" }, 401);
+      }
+
+      return respond({ error: "Pairing failed" }, 400);
     }
 
-    // 4. Cari perangkat yang siap dipasangkan
-    const { data: device, error: deviceError } =
-      await adminClient
-        .from("devices")
-        .select("id, pairing_secret_hash")
-        .eq("device_id", deviceId)
-        .eq("provisioning_status", "READY")
-        .is("vehicle_id", null)
-        .is("paired_at", null)
-        .maybeSingle();
-
-    if (deviceError || !device) {
-      return respond({
-        error: "Device not found or already paired",
-      }, 404);
-    }
-
-    // 5. Verifikasi Pairing Code
-    const receivedHash = await hashValue(pairingCode);
-
-    if (receivedHash !== device.pairing_secret_hash) {
-      return respond({ error: "Incorrect pairing code" }, 401);
-    }
-
-    // 6. Hubungkan perangkat dengan kendaraan
-    const now = new Date().toISOString();
-
-    const { data: updatedDevice, error: updateError } =
-      await adminClient
-        .from("devices")
-        .update({
-          vehicle_id: vehicleId,
-          paired_at: now,
-          provisioning_status: "PAIRED",
-          device_token_hash: null,
-          token_claimed_at: null,
-        })
-        .eq("id", device.id)
-        .eq("provisioning_status", "READY")
-        .is("vehicle_id", null)
-        .is("paired_at", null)
-        .select("id")
-        .maybeSingle();
-
-    if (updateError || !updatedDevice) {
-      return respond({
-        error: "Pairing failed or device was already paired",
-      }, 409);
-    }
-
-    // 7. Pairing selesai, Device Token belum dibuat
     return respond({
       success: true,
       message: "Device paired successfully. Waiting for device token claim.",
       device_id: deviceId,
       vehicle_id: vehicleId,
       token_status: "NOT_CLAIMED",
+      result: data,
     });
-
   } catch (error) {
     console.error("Pairing error:", error);
     return respond({ error: "Internal server error" }, 500);

@@ -117,6 +117,7 @@ export default function MapScreen() {
         const { data, error } = await supabase
           .from("vehicles")
           .select("id, name, brand, model, plate_number")
+          .is("deleted_at", null)
           .order("created_at", { ascending: false });
 
         if (!active) return;

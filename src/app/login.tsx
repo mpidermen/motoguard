@@ -8,6 +8,7 @@ import {
   KeyboardAvoidingView,
   Platform,
   ScrollView,
+  Image,
   Alert,
   ActivityIndicator,
 } from "react-native";
@@ -61,9 +62,16 @@ export default function LoginScreen() {
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
-          <View style={[styles.logo, { backgroundColor: theme.primary }]}>
-            <Ionicons name="shield-checkmark" size={38} color="#FFFFFF" />
-          </View>
+          <Image
+            source={require("../../assets/images/adaptive-icon.png")}
+            style={{
+              width: 110,
+              height: 110,
+              alignSelf: "center",
+              marginBottom: -15,
+            }}
+            resizeMode="contain"
+          />
 
           <Text style={[styles.brand, { color: theme.text }]}>MotoGuard</Text>
           <Text style={[styles.tagline, { color: theme.textMuted }]}>
